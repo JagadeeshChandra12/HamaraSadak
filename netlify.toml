@@ -1,0 +1,10 @@
+[build]
+  # Build command for Vite
+  command = "cd frontend && npm install && npm run build"
+  # Output directory (where Vite builds to)
+  publish = "frontend/dist"
+  base = "."
+
+# Redirect all routes to index.html for React Router (handled by _redirects file)
+# The _redirects file in frontend/public will be copied to dist during build
+
