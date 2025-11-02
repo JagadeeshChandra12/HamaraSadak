@@ -138,19 +138,42 @@ export default function MapView({ socket, user }) {
       
       socket.on('report-updated', (updatedReport) => {
         const reportId = updatedReport.id || updatedReport._id
-        console.log('📝 Report updated:', reportId)
-        setReports(prev => prev.map(r => {
-          const rId = r.id || r._id
-          return rId === reportId ? { ...updatedReport, id: reportId } : r
-        }))
+        console.log('📝 Report updated on public map:', reportId, 'Status:', updatedReport.status)
+        setReports(prev => {
+          const updated = prev.map(r => {
+            const rId = r.id || r._id
+            if (rId === reportId || rId?.toString() === reportId?.toString()) {
+              console.log('✅ Updated report in public map view:', updatedReport)
+              return { ...updatedReport, id: reportId }
+            }
+            return r
+          })
+          
+          // If report not found (newly closed or updated), ensure it's in the list
+          const exists = updated.some(r => {
+            const rId = r.id || r._id
+            return rId === reportId || rId?.toString() === reportId?.toString()
+          })
+          
+          if (!exists) {
+            console.log('📝 Report not in list, adding it:', updatedReport)
+            return [{ ...updatedReport, id: reportId }, ...updated]
+          }
+          
+          return updated
+        })
       })
       
       socket.on('report-fixed', (fixedReport) => {
         const reportId = fixedReport.id || fixedReport._id
-        console.log('✅ Report fixed:', reportId)
+        console.log('✅ Report fixed on public map:', reportId)
         setReports(prev => prev.map(r => {
           const rId = r.id || r._id
-          return rId === reportId ? { ...fixedReport, id: reportId } : r
+          if (rId === reportId || rId?.toString() === reportId?.toString()) {
+            console.log('✅ Updated fixed report in public map view:', fixedReport)
+            return { ...fixedReport, id: reportId }
+          }
+          return r
         }))
       })
     }
@@ -246,10 +269,17 @@ export default function MapView({ socket, user }) {
   }
 
   const filteredReports = reports.filter(report => {
-    const matchesStatus = filter === 'all' || report.status === filter
+    // Status filter (case-insensitive)
+    const reportStatus = (report.status || 'open').toLowerCase()
+    const filterValue = filter.toLowerCase()
+    const matchesStatus = filter === 'all' || reportStatus === filterValue
+    
+    // Search filter
     const matchesSearch = !searchQuery || 
       report.description?.toLowerCase().includes(searchQuery.toLowerCase()) ||
       report.id?.toLowerCase().includes(searchQuery.toLowerCase())
+    
+    // Date filter
     const matchesDate = dateFilter === 'all' || (() => {
       const reportDate = new Date(report.reportedAt || report.createdAt)
       const now = new Date()
@@ -265,6 +295,22 @@ export default function MapView({ socket, user }) {
     
     return matchesStatus && matchesSearch && matchesDate
   })
+  
+  // Debug: Log reports and photos
+  useEffect(() => {
+    console.log('📊 MapView - Total reports:', reports.length)
+    console.log('📊 MapView - Filter:', filter)
+    console.log('📊 MapView - Filtered reports:', filteredReports.length)
+    console.log('📊 MapView - Reports with photos:', reports.filter(r => r.photoUrl).length)
+    if (reports.length > 0) {
+      console.log('📸 Sample report:', {
+        id: reports[0].id,
+        status: reports[0].status,
+        hasPhoto: !!reports[0].photoUrl,
+        photoUrl: reports[0].photoUrl
+      })
+    }
+  }, [reports, filter, filteredReports])
 
   const getStatusIcon = (status) => {
     switch(status) {
@@ -272,6 +318,8 @@ export default function MapView({ socket, user }) {
         return <CheckCircle className="w-5 h-5 text-green-500" />
       case 'in-progress':
         return <Clock className="w-5 h-5 text-yellow-500" />
+      case 'closed':
+        return <X className="w-5 h-5 text-gray-500" />
       default:
         return <AlertCircle className="w-5 h-5 text-red-500" />
     }
@@ -283,6 +331,8 @@ export default function MapView({ socket, user }) {
         return 'bg-green-100 dark:bg-green-900 text-green-800 dark:text-green-200'
       case 'in-progress':
         return 'bg-yellow-100 dark:bg-yellow-900 text-yellow-800 dark:text-yellow-200'
+      case 'closed':
+        return 'bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-200'
       default:
         return 'bg-red-100 dark:bg-red-900 text-red-800 dark:text-red-200'
     }
@@ -419,7 +469,7 @@ export default function MapView({ socket, user }) {
                   Status
                 </label>
                 <div className="grid grid-cols-2 gap-2">
-                  {['all', 'open', 'in-progress', 'fixed'].map(status => (
+                  {['all', 'open', 'in-progress', 'fixed', 'closed'].map(status => (
                     <button
                       key={status}
                       onClick={() => setFilter(status)}
@@ -466,13 +516,14 @@ export default function MapView({ socket, user }) {
 
         {/* Status Filter Buttons (Compact) */}
         <div className="absolute top-4 right-4 z-[1000] flex flex-col gap-2">
-          {['all', 'open', 'in-progress', 'fixed'].map(filterType => {
+          {['all', 'open', 'in-progress', 'fixed', 'closed'].map(filterType => {
             const count = reports.filter(r => filterType === 'all' ? true : r.status === filterType).length
             const colors = {
               'all': 'bg-blue-600',
               'open': 'bg-red-600',
               'in-progress': 'bg-yellow-600',
-              'fixed': 'bg-green-600'
+              'fixed': 'bg-green-600',
+              'closed': 'bg-gray-600'
             }
             
             return (

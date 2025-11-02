@@ -664,36 +664,64 @@ app.get('/api/municipality/reports', async (req, res) => {
     
     console.log('=== Municipality Reports Request ===');
     console.log('Municipality ID:', municipalityId);
-    console.log('Total reports in memory:', reports.length);
-    console.log('Reports array:', JSON.stringify(reports, null, 2));
+    
+    let municipalityReports = [];
     
     if (isMongoConnected()) {
-      const query = {};
-      if (municipalityId) query.municipalityId = municipalityId;
-      const municipalityReports = await Report.find(query).sort({ reportedAt: -1 });
-      res.json({ success: true, data: municipalityReports });
+      try {
+        const query = {};
+        // Don't filter by municipalityId - municipalities can see all reports
+        // They can then claim/update reports they want to work on
+        const allReports = await Report.find(query).sort({ reportedAt: -1 });
+        
+        // Convert to plain objects with id field
+        municipalityReports = allReports.map(report => {
+          const reportObj = report.toObject ? report.toObject() : report;
+          if (!reportObj.id) {
+            reportObj.id = reportObj._id ? reportObj._id.toString() : Date.now().toString();
+          }
+          return reportObj;
+        });
+        
+        console.log('✅ MongoDB: Found', municipalityReports.length, 'reports');
+      } catch (mongoError) {
+        console.error('MongoDB query error:', mongoError);
+        // Fall back to in-memory
+        municipalityReports = Array.isArray(reports) ? [...reports] : [];
+      }
     } else {
       // Return ALL reports (municipalities can see and claim all reports)
-      // Just return the reports array directly - no filtering
-      const municipalityReports = Array.isArray(reports) ? [...reports] : [];
+      municipalityReports = Array.isArray(reports) ? [...reports] : [];
       
-      console.log('Returning reports:', municipalityReports.length);
+      // Ensure all reports have id field
+      municipalityReports = municipalityReports.map(report => {
+        if (!report.id && !report._id) {
+          report.id = `report-${Date.now()}-${Math.random()}`;
+        } else if (!report.id && report._id) {
+          report.id = report._id.toString();
+        }
+        return report;
+      });
       
-      // Sort by reportedAt (newest first) if we have dates
-      if (municipalityReports.length > 0) {
-        municipalityReports.sort((a, b) => {
-          const dateA = new Date(a.reportedAt || 0).getTime();
-          const dateB = new Date(b.reportedAt || 0).getTime();
-          return dateB - dateA;
-        });
-      }
-      
-      console.log('Sending response with', municipalityReports.length, 'reports');
-      res.json({ success: true, data: municipalityReports });
+      console.log('✅ In-memory: Found', municipalityReports.length, 'reports');
     }
+    
+    // Sort by reportedAt (newest first)
+    if (municipalityReports.length > 0) {
+      municipalityReports.sort((a, b) => {
+        const dateA = new Date(a.reportedAt || a.createdAt || 0).getTime();
+        const dateB = new Date(b.reportedAt || b.createdAt || 0).getTime();
+        return dateB - dateA;
+      });
+    }
+    
+    console.log('✅ Sending response with', municipalityReports.length, 'reports');
+    res.json({ success: true, data: municipalityReports });
   } catch (error) {
-    console.error('Error fetching municipality reports:', error);
-    res.status(500).json({ success: false, error: error.message });
+    console.error('❌ Error fetching municipality reports:', error);
+    console.error('Error stack:', error.stack);
+    // Return empty array instead of failing completely
+    res.json({ success: true, data: [] });
   }
 });
 
@@ -816,19 +844,33 @@ app.get('/api/hotspots', async (req, res) => {
 // Admin analytics
 app.get('/api/admin/analytics', async (req, res) => {
   try {
-    let total, open, inProgress, fixed;
+    let total = 0, open = 0, inProgress = 0, fixed = 0, closed = 0;
     
     if (isMongoConnected()) {
-      total = await Report.countDocuments();
-      open = await Report.countDocuments({ status: 'open' });
-      inProgress = await Report.countDocuments({ status: 'in-progress' });
-      fixed = await Report.countDocuments({ status: 'fixed' });
+      try {
+        total = await Report.countDocuments();
+        open = await Report.countDocuments({ status: 'open' });
+        inProgress = await Report.countDocuments({ status: 'in-progress' });
+        fixed = await Report.countDocuments({ status: 'fixed' });
+        closed = await Report.countDocuments({ status: 'closed' });
+      } catch (mongoError) {
+        console.error('MongoDB analytics error:', mongoError);
+        // Fall back to in-memory
+        total = Array.isArray(reports) ? reports.length : 0;
+        open = Array.isArray(reports) ? reports.filter(r => (r.status || 'open').toLowerCase() === 'open').length : 0;
+        inProgress = Array.isArray(reports) ? reports.filter(r => (r.status || '').toLowerCase() === 'in-progress').length : 0;
+        fixed = Array.isArray(reports) ? reports.filter(r => (r.status || '').toLowerCase() === 'fixed').length : 0;
+        closed = Array.isArray(reports) ? reports.filter(r => (r.status || '').toLowerCase() === 'closed').length : 0;
+      }
     } else {
-      total = reports.length;
-      open = reports.filter(r => r.status === 'open').length;
-      inProgress = reports.filter(r => r.status === 'in-progress').length;
-      fixed = reports.filter(r => r.status === 'fixed').length;
+      total = Array.isArray(reports) ? reports.length : 0;
+      open = Array.isArray(reports) ? reports.filter(r => (r.status || 'open').toLowerCase() === 'open').length : 0;
+      inProgress = Array.isArray(reports) ? reports.filter(r => (r.status || '').toLowerCase() === 'in-progress').length : 0;
+      fixed = Array.isArray(reports) ? reports.filter(r => (r.status || '').toLowerCase() === 'fixed').length : 0;
+      closed = Array.isArray(reports) ? reports.filter(r => (r.status || '').toLowerCase() === 'closed').length : 0;
     }
+    
+    console.log('📊 Analytics:', { total, open, inProgress, fixed, closed });
     
     res.json({
       success: true,
@@ -837,11 +879,24 @@ app.get('/api/admin/analytics', async (req, res) => {
         open,
         inProgress,
         fixed,
+        closed,
         fixRate: total > 0 ? ((fixed / total) * 100).toFixed(2) : 0
       }
     });
   } catch (error) {
-    res.status(500).json({ success: false, error: error.message });
+    console.error('❌ Analytics error:', error);
+    // Return default values instead of failing
+    res.json({
+      success: true,
+      data: {
+        total: 0,
+        open: 0,
+        inProgress: 0,
+        fixed: 0,
+        closed: 0,
+        fixRate: 0
+      }
+    });
   }
 });
 

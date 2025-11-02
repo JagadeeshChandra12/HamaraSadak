@@ -21,7 +21,7 @@ const reportSchema = new mongoose.Schema({
   },
   status: {
     type: String,
-    enum: ['open', 'in-progress', 'fixed'],
+    enum: ['open', 'in-progress', 'fixed', 'closed'],
     default: 'open'
   },
   upvotes: {

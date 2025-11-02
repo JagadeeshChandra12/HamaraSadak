@@ -30,52 +30,120 @@ export default function MunicipalityDashboard({ socket, municipality, onLogout }
       fetchAnalytics()
     }
 
+    // Check socket connection
     if (socket) {
+      console.log('🔌 Socket connected in MunicipalityDashboard:', socket.connected)
+      
+      // Listen for connection confirmation
+      socket.on('connected', (data) => {
+        console.log('✅ MunicipalityDashboard: Socket connected', data)
+      })
+
       socket.on('new-report', (report) => {
-        // Normalize the new report ID
+        console.log('🆕 New report received in MunicipalityDashboard:', report)
+        // Only add reports that belong to this municipality's area
+        // For now, add all reports and let backend filter
         const normalizedReport = {
           ...report,
           id: report.id || report._id || report.reportId || `report-${Date.now()}-${Math.random()}`
         }
-        setReports(prev => [...prev, normalizedReport])
+        
+        // Check if report already exists
+        setReports(prev => {
+          const exists = prev.some(r => {
+            const rId = r.id || r._id || r.reportId
+            const nId = normalizedReport.id || normalizedReport._id || normalizedReport.reportId
+            return rId === nId || rId?.toString() === nId?.toString()
+          })
+          
+          if (exists) {
+            console.log('⚠️ Report already exists, updating instead')
+            return prev.map(r => {
+              const rId = r.id || r._id || r.reportId
+              const nId = normalizedReport.id || normalizedReport._id || normalizedReport.reportId
+              return (rId === nId || rId?.toString() === nId?.toString()) ? normalizedReport : r
+            })
+          }
+          
+          console.log('✅ Adding new report to list')
+          return [...prev, normalizedReport]
+        })
         fetchAnalytics()
       })
       
       socket.on('report-updated', (updatedReport) => {
+        console.log('📝 Report updated in MunicipalityDashboard:', updatedReport)
         // Normalize the updated report ID
         const normalizedReport = {
           ...updatedReport,
           id: updatedReport.id || updatedReport._id || updatedReport.reportId
         }
-        setReports(prev => prev.map(r => {
-          const rId = r.id || r._id || r.reportId
-          const uId = normalizedReport.id || normalizedReport._id || normalizedReport.reportId
-          return rId === uId ? normalizedReport : r
-        }))
+        setReports(prev => {
+          const updated = prev.map(r => {
+            const rId = r.id || r._id || r.reportId
+            const uId = normalizedReport.id || normalizedReport._id || normalizedReport.reportId
+            if (rId === uId || rId?.toString() === uId?.toString()) {
+              console.log('✅ Updated report in list:', uId)
+              return normalizedReport
+            }
+            return r
+          })
+          return updated
+        })
         fetchAnalytics()
       })
       
       socket.on('report-fixed', (fixedReport) => {
+        console.log('✅ Report fixed in MunicipalityDashboard:', fixedReport)
         // Normalize the fixed report ID
         const normalizedReport = {
           ...fixedReport,
           id: fixedReport.id || fixedReport._id || fixedReport.reportId
         }
-        setReports(prev => prev.map(r => {
-          const rId = r.id || r._id || r.reportId
-          const fId = normalizedReport.id || normalizedReport._id || normalizedReport.reportId
-          return rId === fId ? normalizedReport : r
-        }))
+        setReports(prev => {
+          const updated = prev.map(r => {
+            const rId = r.id || r._id || r.reportId
+            const fId = normalizedReport.id || normalizedReport._id || normalizedReport.reportId
+            if (rId === fId || rId?.toString() === fId?.toString()) {
+              console.log('✅ Updated fixed report in list:', fId)
+              return normalizedReport
+            }
+            return r
+          })
+          return updated
+        })
         fetchAnalytics()
       })
+
+      socket.on('disconnect', () => {
+        console.warn('⚠️ Socket disconnected in MunicipalityDashboard')
+      })
+
+      socket.on('connect_error', (error) => {
+        console.error('❌ Socket connection error in MunicipalityDashboard:', error)
+      })
+    } else {
+      console.warn('⚠️ Socket not available in MunicipalityDashboard')
     }
+
+    // Set up periodic refresh as backup (every 30 seconds)
+    const refreshInterval = setInterval(() => {
+      if (municipality) {
+        console.log('🔄 Periodic refresh of reports...')
+        fetchReports()
+      }
+    }, 30000) // 30 seconds
 
     return () => {
       if (socket) {
+        socket.off('connected')
         socket.off('new-report')
         socket.off('report-updated')
         socket.off('report-fixed')
+        socket.off('disconnect')
+        socket.off('connect_error')
       }
+      clearInterval(refreshInterval)
     }
   }, [socket, municipality])
 
@@ -97,13 +165,16 @@ export default function MunicipalityDashboard({ socket, municipality, onLogout }
         const reportsData = response.data.data || []
         console.log('Raw reports data:', reportsData, 'Type:', Array.isArray(reportsData))
         
-        // Normalize report IDs (handle both id and _id)
+        // Normalize report IDs and status values (handle both id and _id)
         const normalizedReports = Array.isArray(reportsData) ? reportsData.map((report, index) => ({
           ...report,
-          id: report.id || report._id || report.reportId || `report-${Date.now()}-${index}`
+          id: report.id || report._id || report.reportId || `report-${Date.now()}-${index}`,
+          // Normalize status to lowercase for filtering
+          status: report.status ? report.status.toLowerCase() : 'open'
         })) : []
         
         console.log('Fetched reports:', normalizedReports.length, normalizedReports)
+        console.log('Report statuses:', normalizedReports.map(r => ({ id: r.id, status: r.status })))
         setReports(normalizedReports)
       } else {
         console.error('Failed to fetch reports: No success in response', response.data)
@@ -131,25 +202,51 @@ export default function MunicipalityDashboard({ socket, municipality, onLogout }
 
   const handleStatusUpdate = async (reportId, newStatus) => {
     try {
+      console.log('📝 Updating status for report:', reportId, 'to:', newStatus)
       const response = await axios.post(`${API_URL}/reports/${reportId}/status`, {
         status: newStatus,
         municipalityId: municipality.municipalityId
       })
+      console.log('📝 Status update response:', response.data)
+      
       if (response.data.success) {
         // Normalize the updated report
         const updatedReport = {
           ...response.data.data,
           id: response.data.data.id || response.data.data._id || response.data.data.reportId || reportId
         }
-        setReports(prev => prev.map(r => {
-          const rId = r.id || r._id || r.reportId
-          const uId = updatedReport.id || updatedReport._id || updatedReport.reportId
-          return rId === uId ? updatedReport : r
-        }))
+        
+        console.log('✅ Updating report in state:', updatedReport.id)
+        setReports(prev => {
+          const updated = prev.map(r => {
+            const rId = r.id || r._id || r.reportId
+            const uId = updatedReport.id || updatedReport._id || updatedReport.reportId
+            if (rId === uId || rId?.toString() === uId?.toString()) {
+              console.log('✅ Found and updated report:', uId)
+              return updatedReport
+            }
+            return r
+          })
+          // If report not found in current list, refresh from server
+          const found = updated.some(r => {
+            const rId = r.id || r._id || r.reportId
+            const uId = updatedReport.id || updatedReport._id || updatedReport.reportId
+            return rId === uId || rId?.toString() === uId?.toString()
+          })
+          
+          if (!found) {
+            console.log('⚠️ Report not found in current list, refreshing...')
+            setTimeout(() => fetchReports(), 500) // Refresh after a short delay
+          }
+          
+          return updated
+        })
         fetchAnalytics()
       }
     } catch (error) {
-      console.error('Failed to update status:', error)
+      console.error('❌ Failed to update status:', error)
+      console.error('Error details:', error.response?.data || error.message)
+      alert(error.response?.data?.error || 'Failed to update report status')
     }
   }
 
@@ -211,10 +308,28 @@ export default function MunicipalityDashboard({ socket, municipality, onLogout }
       )
 
       if (response.data.success) {
-        setReports(prev => prev.map(r => 
-          r.id === selectedReport.id ? response.data.data : r
-        ))
-        setSelectedReport(null)
+        console.log('✅ Fix submitted successfully:', response.data.data)
+        
+        // Normalize the updated report
+        const updatedReport = {
+          ...response.data.data,
+          id: response.data.data.id || response.data.data._id || response.data.data.reportId || selectedReport.id
+        }
+        
+        setReports(prev => {
+          const updated = prev.map(r => {
+            const rId = r.id || r._id || r.reportId
+            const uId = updatedReport.id || updatedReport._id || selectedReport.id
+            if (rId === uId || rId?.toString() === uId?.toString()) {
+              console.log('✅ Updated fixed report in state:', uId)
+              return updatedReport
+            }
+            return r
+          })
+          return updated
+        })
+        
+        setSelectedReport(updatedReport)
         setFixPhoto(null)
         setFixPhotoPreview(null)
         setLocation(null)
@@ -227,9 +342,22 @@ export default function MunicipalityDashboard({ socket, municipality, onLogout }
     }
   }
 
+  // Normalize status values for filtering
   const filteredReports = statusFilter === 'all' 
     ? reports 
-    : reports.filter(r => r.status === statusFilter)
+    : reports.filter(r => {
+        const reportStatus = (r.status || 'open').toLowerCase()
+        const filterValue = statusFilter.toLowerCase()
+        return reportStatus === filterValue
+      })
+
+  // Debug logging
+  useEffect(() => {
+    console.log('📊 Current reports:', reports.length)
+    console.log('📊 Filter:', statusFilter)
+    console.log('📊 Filtered reports:', filteredReports.length)
+    console.log('📊 Report statuses:', reports.map(r => ({ id: r.id, status: r.status })))
+  }, [reports, statusFilter, filteredReports])
 
   const getStatusIcon = (status) => {
     switch(status) {
@@ -237,6 +365,8 @@ export default function MunicipalityDashboard({ socket, municipality, onLogout }
         return <CheckCircle className="w-5 h-5 text-green-500" />
       case 'in-progress':
         return <Clock className="w-5 h-5 text-yellow-500" />
+      case 'closed':
+        return <X className="w-5 h-5 text-gray-500" />
       default:
         return <AlertCircle className="w-5 h-5 text-red-500" />
     }
@@ -248,6 +378,8 @@ export default function MunicipalityDashboard({ socket, municipality, onLogout }
         return 'bg-green-100 dark:bg-green-900 text-green-800 dark:text-green-200'
       case 'in-progress':
         return 'bg-yellow-100 dark:bg-yellow-900 text-yellow-800 dark:text-yellow-200'
+      case 'closed':
+        return 'bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-200'
       default:
         return 'bg-red-100 dark:bg-red-900 text-red-800 dark:text-red-200'
     }
@@ -347,7 +479,7 @@ export default function MunicipalityDashboard({ socket, municipality, onLogout }
 
           {/* Filters */}
           <div className="flex flex-wrap gap-2 mb-6">
-            {['all', 'open', 'in-progress', 'fixed'].map(filter => (
+            {['all', 'open', 'in-progress', 'fixed', 'closed'].map(filter => (
               <button
                 key={filter}
                 onClick={() => setStatusFilter(filter)}
@@ -360,7 +492,10 @@ export default function MunicipalityDashboard({ socket, municipality, onLogout }
                 {filter === 'all' ? 'All' : filter.replace('-', ' ')}
                 {filter !== 'all' && (
                   <span className="ml-2 text-xs">
-                    ({reports.filter(r => r.status === filter).length})
+                    ({reports.filter(r => {
+                      const reportStatus = (r.status || 'open').toLowerCase()
+                      return reportStatus === filter.toLowerCase()
+                    }).length})
                   </span>
                 )}
               </button>
@@ -373,10 +508,24 @@ export default function MunicipalityDashboard({ socket, municipality, onLogout }
               <Loader className="w-12 h-12 animate-spin mx-auto mb-4 text-primary-600" />
               <p className="text-gray-600 dark:text-gray-400">Loading reports...</p>
             </div>
-          ) : filteredReports.length === 0 ? (
+          ) : reports.length === 0 ? (
             <div className="card text-center py-12">
               <FileText className="w-16 h-16 mx-auto mb-4 text-gray-400" />
               <p className="text-gray-600 dark:text-gray-400">No reports found</p>
+              <p className="text-sm text-gray-500 dark:text-gray-500 mt-2">
+                Reports will appear here once they are submitted
+              </p>
+            </div>
+          ) : filteredReports.length === 0 ? (
+            <div className="card text-center py-12">
+              <FileText className="w-16 h-16 mx-auto mb-4 text-gray-400" />
+              <p className="text-gray-600 dark:text-gray-400">No {statusFilter} reports found</p>
+              <button
+                onClick={() => setStatusFilter('all')}
+                className="mt-4 btn-primary"
+              >
+                Show All Reports ({reports.length})
+              </button>
             </div>
           ) : (
             <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -519,7 +668,7 @@ export default function MunicipalityDashboard({ socket, municipality, onLogout }
               </div>
 
               {/* Status Update */}
-              {selectedReport.status !== 'fixed' && (
+              {selectedReport.status !== 'fixed' && selectedReport.status !== 'closed' && (
                 <div className="space-y-4">
                   <h3 className="font-semibold text-gray-900 dark:text-gray-100">Update Status</h3>
                   
@@ -530,6 +679,19 @@ export default function MunicipalityDashboard({ socket, municipality, onLogout }
                         className="px-4 py-2 bg-yellow-500 hover:bg-yellow-600 text-white rounded-lg transition-colors"
                       >
                         Mark as In Progress
+                      </button>
+                    )}
+                    
+                    {selectedReport.status !== 'closed' && (
+                      <button
+                        onClick={() => {
+                          if (confirm('Are you sure you want to close this report? This action cannot be undone.')) {
+                            handleStatusUpdate(selectedReport.id, 'closed')
+                          }
+                        }}
+                        className="px-4 py-2 bg-gray-500 hover:bg-gray-600 text-white rounded-lg transition-colors"
+                      >
+                        Close Report
                       </button>
                     )}
                     
